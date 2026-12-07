@@ -1,0 +1,16 @@
+/data
+/logs
+/.venv
+/venv
+/.vscode
+/.agents
+/.codex
+/.aws
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.zip
+*.zip.txt
+*:Zone.Identifier
+.DS_Store

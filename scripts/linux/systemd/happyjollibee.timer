@@ -1,0 +1,15 @@
+[Unit]
+Description=HappyJollibee Timer
+
+[Timer]
+# Chạy 3 đợt mỗi ngày phù hợp giờ bật máy công ty và tối: 09:30, 14:00, 20:30
+OnCalendar=*-*-* 09:30:00
+OnCalendar=*-*-* 14:00:00
+OnCalendar=*-*-* 20:30:00
+# Tự động chạy bù ngay khi mở máy nếu thời điểm hẹn giờ trước đó máy đang tắt
+Persistent=true
+# Độ trễ ngẫu nhiên tự nhiên tránh chạy đúng từng giây (0 - 10 phút)
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

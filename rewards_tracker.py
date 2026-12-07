@@ -234,7 +234,7 @@ def fetch_rewards_status(page: Page, cancel=None) -> dict:
     return status
 
 
-def _daily_activity_links(page: Page, pending_urls: list[str] | None) -> list[Locator]:
+def _daily_activity_links(page: Page, pending_urls: list[str] | None, cancel=None) -> list[Locator]:
     section = page.locator("#dailyset")
     if section.count():
         if not pending_urls:
@@ -242,7 +242,9 @@ def _daily_activity_links(page: Page, pending_urls: list[str] | None) -> list[Lo
 
         toggle = section.locator("button[aria-controls][aria-expanded='false']").first
         if toggle.is_visible():
-            toggle.click(timeout=5000)
+            human_click(page, toggle, cancel=cancel)
+            if cancel is not None and cancel.is_set():
+                return []
 
         links = section.locator("a[href]")
         links.first.wait_for(state="attached", timeout=8000)
@@ -288,7 +290,7 @@ def complete_daily_set(page: Page, cancel=None, logger=None, *, pending_urls: li
         if "rewards.bing.com/dashboard" not in page.url:
             page.goto("https://rewards.bing.com/dashboard", wait_until="domcontentloaded", timeout=25000)
         page.locator("#dailyset, mee-card, .daily-set-card").first.wait_for(state="attached", timeout=10000)
-        links = _daily_activity_links(page, pending_urls)
+        links = _daily_activity_links(page, pending_urls, cancel=cancel)
         if logger is not None:
             logger(f"Daily Set: tìm thấy {len(links)} thẻ chưa hoàn thành có thể mở trên dashboard.")
 
@@ -303,9 +305,13 @@ def complete_daily_set(page: Page, cancel=None, logger=None, *, pending_urls: li
 
                 dashboard_url = page.url
                 try:
-                    with page.expect_popup(timeout=5000) as popup_info:
-                        link.click(timeout=5000)
+                    with page.expect_popup(timeout=8000) as popup_info:
+                        human_click(page, link, cancel=cancel)
+                        if cancel is not None and cancel.is_set():
+                            raise InterruptedError("cancelled")
                     activity_page = popup_info.value
+                except InterruptedError:
+                    break
                 except PlaywrightTimeoutError:
                     if page.url == dashboard_url:
                         raise

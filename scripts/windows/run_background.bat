@@ -28,6 +28,8 @@ if "%PYTHON_BIN%"=="" (
     exit /b 1
 )
 
+if /i "%~1"=="--scheduler" goto :scheduler
+
 :: Mặc định chạy Account 1 trên Windows, 15 lượt PC, 10 lượt Mobile, jitter 300s
 set "PROFILE=Account 1"
 set "MAX_PC=15"
@@ -42,4 +44,8 @@ if not "%~4"=="" set "JITTER=%~4"
 echo [%date% %time%] Khoi chay background runner cho '%PROFILE%' tren Windows... >> logs\runner.log
 "%PYTHON_BIN%" cli_runner.py --profile "%PROFILE%" --max-pc "%MAX_PC%" --max-mobile "%MAX_MOB%" --jitter "%JITTER%" >> logs\runner.log 2>&1
 
+exit /b %errorlevel%
+
+:scheduler
+"%PYTHON_BIN%" schedule_runner.py >> logs\runner.log 2>&1
 exit /b %errorlevel%

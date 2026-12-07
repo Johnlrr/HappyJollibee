@@ -28,9 +28,11 @@ from browser_session import EdgeSession
 from core import (
     DATA,
     PROJECT_NAME,
+    RUNNER_BUSY_EXIT,
     atomic_write,
     get_account_profile_path,
     load_daily_state,
+    runner_lock_path,
     save_daily_state,
     send_telegram_report,
 )
@@ -47,36 +49,28 @@ class ProcessLock:
 
     def acquire(self) -> bool:
         try:
-            # Fallback to local data dir if /tmp is not writable
-            try:
-                self.fp = open(self.lockfile_path, "w")
-            except (OSError, PermissionError):
-                self.lockfile_path = str(DATA / "runner.lock")
-                DATA.mkdir(parents=True, exist_ok=True)
-                self.fp = open(self.lockfile_path, "w")
-
+            path = Path(self.lockfile_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.fp = path.open("a+b")
             if os.name == "nt":
                 import msvcrt
+                if self.fp.seek(0, os.SEEK_END) == 0:
+                    self.fp.write(b"0")
+                    self.fp.flush()
+                self.fp.seek(0)
                 msvcrt.locking(self.fp.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
                 fcntl.flock(self.fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
-        except (IOError, OSError):
+        except OSError:
+            self.release()
             return False
 
-    def release(self):
-        try:
-            if self.fp:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(self.fp.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(self.fp, fcntl.LOCK_UN)
-                self.fp.close()
-        except Exception:
-            pass
+    def release(self) -> None:
+        if self.fp is not None:
+            self.fp.close()
+            self.fp = None
 
 
 def load_settings() -> dict:
@@ -113,6 +107,7 @@ def parse_args():
     parser.add_argument("--skip-daily-set", action="store_true", default=default_skip_daily, help="Skip automatic Daily Set tasks")
     parser.add_argument("--no-combo", dest="combo", action="store_false", help="Run PC only (disable Mobile combo)")
     parser.add_argument("--test-telegram", action="store_true", help="Send a test message via Telegram Bot and exit")
+    parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     parser.set_defaults(combo=True)
     return parser.parse_args()
 
@@ -151,11 +146,10 @@ def main():
     profile_name = args.profile.strip()
 
     # 1. Acquire Process Lock
-    lock_name = f"/tmp/happyjollibee_runner_{profile_name.replace(' ', '_')}.lock"
-    lock = ProcessLock(lockfile=lock_name)
+    lock = ProcessLock(lockfile=str(runner_lock_path(profile_name)))
     if not lock.acquire():
         log(f"Một tiến trình runner cho '{profile_name}' đang chạy. Hủy bỏ phiên này để bảo vệ dữ liệu hồ sơ.", "WARN")
-        sys.exit(0)
+        sys.exit(RUNNER_BUSY_EXIT if args.scheduled else 0)
 
     try:
         # 2. Start Jitter (Random delay before touching Bing servers)

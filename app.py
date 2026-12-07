@@ -37,6 +37,7 @@ from core import (
 )
 from keywords import DEFAULT_POOL, CATEGORIES
 from query_provider import fetch_trending_queries
+from schedule_runner import load_schedule_state, next_slot, parse_times, pending_slot, read_schedules
 
 # User-Specified Color Palette Tokens:
 # #ce8b49 #8c552c #044f7a #4c3622 #012751 #07101a
@@ -114,6 +115,8 @@ class App:
         if saved_selected not in self.accounts:
             saved_selected = self.accounts[0]
         self.selected_account = saved_selected
+        self.schedule_rows = {}
+        self.schedule_active = False
 
         # Configure Window
         self.root.title(f"{PROJECT_NAME} Control Center")
@@ -629,14 +632,14 @@ class App:
 
         ctk.CTkLabel(
             tg_inner,
-            text="CẤU HÌNH THÔNG BÁO TELEGRAM BOT",
+            text="TELEGRAM DÙNG CHUNG",
             font=ctk.CTkFont(family=APP_FONT_FAMILY, size=12, weight="bold"),
             text_color=C_AMBER,
         ).pack(anchor="w", pady=(0, 4))
 
         ctk.CTkLabel(
             tg_inner,
-            text="Nhận báo cáo tổng kết điểm số hàng ngày, cảnh báo dính Cooldown và thông báo Auth-Wall về điện thoại.",
+            text="Một bot nhận báo cáo và cảnh báo từ tất cả tài khoản.",
             font=ctk.CTkFont(family=APP_FONT_FAMILY, size=11),
             text_color=C_MUTED,
         ).pack(anchor="w", pady=(0, 10))
@@ -682,47 +685,41 @@ class App:
 
         # Schedule Section
         sched_frame = ctk.CTkFrame(sched_scroll, corner_radius=10, fg_color=INSET_BG, border_width=1, border_color=SURFACE_BORDER)
-        sched_frame.pack(fill="x")
+        sched_frame.pack(fill="x", before=tg_frame, pady=(0, 12))
 
         sched_inner = ctk.CTkFrame(sched_frame, fg_color="transparent")
-        sched_inner.pack(fill="x", padx=16, pady=14)
+        sched_inner.pack(fill="x", padx=12, pady=10)
 
         ctk.CTkLabel(
-            sched_inner,
-            text="LỊCH TRÌNH CHẠY TỰ ĐỘNG THEO GIỜ TRONG NGÀY",
-            font=ctk.CTkFont(family=APP_FONT_FAMILY, size=12, weight="bold"),
-            text_color=C_AMBER,
-        ).pack(anchor="w", pady=(0, 4))
-
-        ctk.CTkLabel(
-            sched_inner,
-            text="Khi bấm 'Kích hoạt chạy ngầm', hệ thống sẽ tự động đăng ký với HĐH (systemd trên Linux/WSL, Task Scheduler trên Windows) theo đúng các mốc giờ này.",
-            font=ctk.CTkFont(family=APP_FONT_FAMILY, size=11),
-            text_color=C_MUTED,
-        ).pack(anchor="w", pady=(0, 10))
-
-        ctk.CTkLabel(sched_inner, text="Khung giờ chạy mỗi ngày (định dạng HH:MM, phân cách bằng dấu phẩy):", font=ctk.CTkFont(family=APP_FONT_FAMILY, size=11, weight="bold"), text_color="#ffffff").pack(anchor="w")
-        self.schedule_entry = ctk.CTkEntry(
-            sched_inner, height=32, placeholder_text="09:30, 14:00, 20:30",
-            fg_color=SURFACE_BG, border_color=C_OCEAN, border_width=1, corner_radius=6, text_color=C_AMBER
-        )
-        saved_schedules = self.settings.get("schedule_times", "09:30, 14:00, 20:30")
-        self.schedule_entry.insert(0, saved_schedules)
-        self.schedule_entry.pack(fill="x", pady=(2, 10))
-
-        ctk.CTkButton(
-            sched_inner,
-            text="Lưu cấu hình Telegram & Lịch trình",
-            height=30,
-            font=ctk.CTkFont(family=APP_FONT_FAMILY, size=11),
-            fg_color=SURFACE_BG,
-            border_width=1,
-            border_color=SURFACE_BORDER,
-            hover_color=C_OCEAN,
-            text_color="#ffffff",
-            corner_radius=6,
-            command=lambda: self.save_settings(show_msg=True),
+            sched_inner, text="Lịch chạy theo tài khoản",
+            font=ctk.CTkFont(family=APP_FONT_FAMILY, size=15, weight="bold"),
         ).pack(anchor="w")
+        ctk.CTkLabel(
+            sched_inner, text="Bật các hồ sơ cần chạy và nhập giờ theo dạng HH:MM, cách nhau bằng dấu phẩy.",
+            text_color=C_MUTED, wraplength=460, justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        self.schedule_table = ctk.CTkFrame(sched_inner, fg_color="transparent")
+        self.schedule_table.pack(fill="x")
+        self.schedule_table.grid_columnconfigure(1, weight=1)
+        for column, title in enumerate(("Tài khoản", "Giờ chạy", "Lượt tới", "Kết quả gần nhất")):
+            ctk.CTkLabel(self.schedule_table, text=title, text_color=C_MUTED).grid(
+                row=0, column=column, padx=(0, 6), sticky="w",
+            )
+
+        saved_schedules = read_schedules(self.settings)
+        for name in self.accounts:
+            self.add_schedule_row(name, saved_schedules.get(name, {}))
+
+        actions = ctk.CTkFrame(sched_inner, fg_color="transparent")
+        actions.pack(fill="x", pady=(10, 0))
+        self.shared_schedule_entry = ctk.CTkEntry(actions, placeholder_text="Giờ chung cho hồ sơ đã bật")
+        self.shared_schedule_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(actions, text="Áp dụng", width=72, command=self.apply_shared_schedule).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            actions, text="Lưu cấu hình", width=104,
+            command=lambda: self.save_settings(show_msg=True),
+        ).pack(side="right")
 
         # ----------------------------------------------------
         # TAB 3: Kho từ khóa & RSS
@@ -913,6 +910,65 @@ class App:
     # ==========================================
     # ACCOUNT & AUTH STATUS
     # ==========================================
+    def add_schedule_row(self, name: str, config: dict) -> None:
+        toggle = ctk.CTkSwitch(self.schedule_table, text=name, width=120)
+        entry = ctk.CTkEntry(self.schedule_table, width=120, placeholder_text="09:00, 14:30")
+        next_label = ctk.CTkLabel(self.schedule_table, text="–", width=70, anchor="w")
+        result_label = ctk.CTkLabel(self.schedule_table, text="–", width=94, anchor="w")
+        self.schedule_rows[name] = (toggle, entry, next_label, result_label)
+        if config.get("enabled"):
+            toggle.select()
+        entry.insert(0, ", ".join(config.get("times", [])))
+        self.layout_schedule_rows()
+
+    def layout_schedule_rows(self) -> None:
+        for row, widgets in enumerate(self.schedule_rows.values(), 1):
+            for column, widget in enumerate(widgets):
+                widget.grid(row=row, column=column, sticky="ew" if column == 1 else "w", padx=(0, 6), pady=3)
+
+    def apply_shared_schedule(self) -> None:
+        try:
+            times = parse_times(self.shared_schedule_entry.get())
+            if not times:
+                raise ValueError("Hãy nhập giờ dùng chung.")
+            selected = [entry for toggle, entry, _, _ in self.schedule_rows.values() if toggle.get()]
+            if not selected:
+                raise ValueError("Hãy bật các hồ sơ muốn áp dụng giờ chung.")
+        except ValueError as exc:
+            messagebox.showerror("Lịch chạy", str(exc))
+            return
+        for entry in selected:
+            entry.delete(0, "end")
+            entry.insert(0, ", ".join(times))
+
+    def refresh_schedule_rows(self) -> None:
+        state = load_schedule_state(DATA / "schedule_state.json")
+        schedules = read_schedules(self.settings)
+        now = datetime.now()
+        results = {
+            "running": "Đang chạy",
+            "ok": "Hoàn tất",
+            "failed": "Lỗi",
+            "timeout": "Hết thời gian",
+            "interrupted": "Đã gián đoạn",
+            "waiting": "Chờ hồ sơ",
+        }
+        for name, (_, _, next_label, result_label) in self.schedule_rows.items():
+            row, entry = schedules.get(name, {}), state.get(name, {})
+            next_text = "–"
+            if self.schedule_active and row.get("enabled"):
+                upcoming = next_slot(row, now)
+                if pending_slot(row, entry, now):
+                    next_text = "Đang chờ"
+                elif upcoming:
+                    next_text = upcoming.strftime("%H:%M" if upcoming.date() == now.date() else "%d/%m %H:%M")
+            next_label.configure(text=next_text)
+            result_text = results.get(entry.get("result"), "–")
+            finished = entry.get("finished_at")
+            if finished and entry.get("result") not in ("running", "waiting"):
+                result_text = f"{result_text} · {finished[11:16]}"
+            result_label.configure(text=result_text)
+
     def on_account_change(self, choice: str):
         self.selected_account = choice
         self.update_account_view()
@@ -938,11 +994,12 @@ class App:
         if not name or not name.strip():
             return
         name = name.strip()
-        if name in self.accounts:
+        if any(get_account_profile_path(name) == get_account_profile_path(existing) for existing in self.accounts):
             messagebox.showwarning("Trùng tên", "Tài khoản này đã có trong danh sách.")
             return
 
         self.accounts.append(name)
+        self.add_schedule_row(name, {})
         get_account_profile_path(name).mkdir(parents=True, exist_ok=True)
         self.account_menu.configure(values=self.accounts)
         self.account_menu.set(name)
@@ -961,6 +1018,9 @@ class App:
             return
 
         self.accounts.remove(curr)
+        for widget in self.schedule_rows.pop(curr):
+            widget.destroy()
+        self.layout_schedule_rows()
         self.selected_account = self.accounts[0]
         self.account_menu.configure(values=self.accounts)
         self.account_menu.set(self.selected_account)
@@ -1036,7 +1096,8 @@ class App:
     # BACKGROUND SERVICE MANAGEMENT
     # ==========================================
     def check_service_status(self) -> tuple[bool, str]:
-        schedules = self.schedule_entry.get().strip() or "09:30, 14:00, 20:30"
+        count = sum(bool(row.get("enabled")) for row in read_schedules(self.settings).values())
+        schedules = f"{count} tài khoản"
         if sys.platform.startswith("linux"):
             try:
                 res = subprocess.run(
@@ -1071,6 +1132,8 @@ class App:
         return False, ""
 
     def set_service_ui_active(self, is_active: bool, schedules: str):
+        self.schedule_active = is_active
+        self.refresh_schedule_rows()
         if is_active:
             self.service_pill_label.configure(
                 text=f"● LỊCH NGẦM: ĐANG BẬT ({schedules})",
@@ -1113,55 +1176,28 @@ class App:
             self.activate_background_service()
 
     def activate_background_service(self):
-        if not self.save_settings(show_msg=True, confirm=False):
+        if not any(toggle.get() for toggle, *_ in self.schedule_rows.values()):
+            self.tabview.set("Telegram & Lịch trình")
+            messagebox.showinfo("Lịch chạy", "Hãy bật và nhập giờ chạy cho ít nhất một tài khoản.")
             return
-        account = self.selected_account
-        pc = self.pc_entry.get().strip() or "15"
-        mob = self.mobile_entry.get().strip() or "10"
-        jitter = self.jitter_entry.get().strip() or "300"
-        schedules = self.schedule_entry.get().strip() or "09:30, 14:00, 20:30"
-
+        if not self.save_settings(show_msg=True, confirm=False, reset_schedule_start=True):
+            return
         if sys.platform.startswith("linux"):
-            script_path = ROOT / "scripts" / "linux" / "setup_autostart.sh"
-            if not script_path.exists():
-                messagebox.showerror("Lỗi", "Không tìm thấy file scripts/linux/setup_autostart.sh!")
-                return
-            try:
-                proc = subprocess.run(
-                    ["bash", str(script_path), account, str(pc), str(mob), str(jitter), schedules],
-                    capture_output=True,
-                    text=True,
-                    cwd=str(ROOT),
-                    timeout=15,
-                )
-                if proc.returncode == 0:
-                    self.set_service_ui_active(True, schedules)
-                    messagebox.showinfo("Thành công", f"Đã kích hoạt dịch vụ chạy ngầm thành công trên Linux!\n\nTài khoản: {account}\nKhung giờ: {schedules}\nChạy ngầm qua màn hình ảo Xvfb.")
-                else:
-                    messagebox.showerror("Lỗi đăng ký dịch vụ", f"Lệnh thất bại:\n{proc.stderr or proc.stdout}")
-            except Exception as e:
-                messagebox.showerror("Lỗi thực thi", str(e))
-
+            command = ["bash", str(ROOT / "scripts/linux/setup_autostart.sh")]
         elif sys.platform.startswith("win"):
-            bat_path = ROOT / "scripts" / "windows" / "setup_task.bat"
-            if not bat_path.exists():
-                messagebox.showerror("Lỗi", "Không tìm thấy file scripts/windows/setup_task.bat!")
-                return
-            try:
-                subprocess.run(
-                    [str(bat_path), account, str(pc), str(mob), str(jitter), schedules],
-                    capture_output=True,
-                    text=True,
-                    cwd=str(ROOT),
-                    timeout=15,
-                    check=True,
-                )
-                self.set_service_ui_active(True, schedules)
-                messagebox.showinfo("Thành công", f"Đã đăng ký tác vụ chạy ngầm vào Windows Task Scheduler!\n\nTài khoản: {account}\nKhung giờ: {schedules}")
-            except Exception as e:
-                messagebox.showerror("Lỗi thực thi", str(e))
+            command = [str(ROOT / "scripts/windows/setup_task.bat")]
         else:
-            messagebox.showinfo("Thông báo", "Hệ điều hành hiện tại hãy sử dụng crontab để lập lịch.")
+            messagebox.showinfo("Lịch chạy", "Bộ lập lịch trong giao diện hỗ trợ Linux, WSL và Windows.")
+            return
+
+        try:
+            subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=20, check=True)
+            self.check_service_status()
+            messagebox.showinfo("Lịch chạy", "Đã kích hoạt lịch cho các tài khoản đã bật.")
+        except subprocess.CalledProcessError as exc:
+            messagebox.showerror("Lỗi đăng ký lịch", exc.stderr or exc.stdout or str(exc))
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            messagebox.showerror("Lỗi đăng ký lịch", str(exc))
 
     def deactivate_background_service(self):
         if sys.platform.startswith("linux"):
@@ -1275,6 +1311,7 @@ class App:
                 self.status_label.configure(text=result_text)
 
         self.refresh_metrics_display()
+        self.refresh_schedule_rows()
         self.root.after(1500, self.periodic_metrics_update)
 
     def refresh_metrics_display(self):
@@ -1346,12 +1383,6 @@ class App:
                         if disk_chat and disk_chat != self.tg_chat_entry.get().strip():
                             self.tg_chat_entry.delete(0, "end")
                             self.tg_chat_entry.insert(0, disk_chat)
-
-                        # Sync Schedule Times if updated on disk
-                        disk_sched = disk_data.get("schedule_times", "")
-                        if disk_sched and disk_sched != self.schedule_entry.get().strip():
-                            self.schedule_entry.delete(0, "end")
-                            self.schedule_entry.insert(0, disk_sched)
 
                         # Sync Batch & Jitter if updated on disk
                         if "desktop_count" in disk_data and str(disk_data["desktop_count"]) != self.pc_entry.get().strip():
@@ -1468,7 +1499,9 @@ class App:
     # ==========================================
     # SAVE & CLEANUP
     # ==========================================
-    def save_settings(self, show_msg: bool = False, *, confirm: bool = True) -> bool:
+    def save_settings(
+        self, show_msg: bool = False, *, confirm: bool = True, reset_schedule_start: bool = False,
+    ) -> bool:
         try:
             # 1. Đọc dữ liệu mới nhất từ đĩa để không bao giờ ghi đè làm mất dữ liệu người dùng sửa tay
             disk_settings = {}
@@ -1500,10 +1533,25 @@ class App:
             mob_val = int(self.mobile_entry.get().strip() or "10")
             jitter_val = int(self.jitter_entry.get().strip() or "300")
             serp_val = max(5, min(95, int(self.serp_entry.get().strip() or "35"))) / 100.0
-            sched_val = self.schedule_entry.get().strip() or disk_settings.get("schedule_times", "09:30, 14:00, 20:30")
-            times = [time.strip() for time in sched_val.split(",") if time.strip()]
-            if not times or any(not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", time) for time in times):
-                raise ValueError("Giờ chạy phải theo định dạng HH:MM, phân cách bằng dấu phẩy.")
+            saved_schedules = read_schedules(disk_settings)
+            account_schedules = {}
+            now = datetime.now().isoformat(timespec="seconds")
+            for name, (toggle, entry, _, _) in self.schedule_rows.items():
+                enabled = bool(toggle.get())
+                try:
+                    times = parse_times(entry.get())
+                    if enabled and not times:
+                        raise ValueError("Hãy nhập ít nhất một giờ chạy.")
+                except ValueError as exc:
+                    raise ValueError(f"{name}: {exc}") from exc
+                old = saved_schedules.get(name, {})
+                unchanged = old.get("enabled") == enabled and old.get("times") == times
+                enabled_from = (old.get("enabled_from") or now) if unchanged and not reset_schedule_start else now
+                account_schedules[name] = {
+                    "enabled": enabled,
+                    "times": times,
+                    "enabled_from": enabled_from if enabled else None,
+                }
             if min(pc_val, mob_val, jitter_val) < 0:
                 raise ValueError("Số lượt tìm kiếm và độ trễ phải từ 0 trở lên.")
 
@@ -1518,9 +1566,10 @@ class App:
                 "enable_trending_rss": bool(self.rss_switch.get()),
                 "telegram_bot_token": ui_token,
                 "telegram_chat_id": ui_chat,
-                "schedule_times": sched_val,
+                "account_schedules": account_schedules,
             })
 
+            disk_settings.pop("schedule_times", None)
             self.settings.update(disk_settings)
             DATA.mkdir(parents=True, exist_ok=True)
             atomic_write(self.settings_file, json.dumps(disk_settings, ensure_ascii=False, indent=2))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import unicodedata
@@ -12,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 PROJECT_NAME = "HappyJollibee"
+RUNNER_BUSY_EXIT = 75
 DEFAULT_QUERY_COUNT = 30
 DEFAULT_DESKTOP_COUNT = 30
 DEFAULT_MOBILE_COUNT = 20
@@ -144,13 +146,18 @@ def send_telegram_report(bot_token: str, chat_id: str, message: str) -> tuple[bo
         return False, f"Lỗi không xác định: {exc}"
 
 
+def runner_lock_path(account_name: str) -> Path:
+    safe = re.sub(r"[^\w\-]", "_", account_name.strip())
+    if os.name == "nt":
+        return DATA / f"runner_{safe}.lock"
+    return Path(f"/tmp/happyjollibee_runner_{safe}.lock")
+
+
 def is_runner_active(account_name: str) -> bool:
     """Check if a background runner is currently running for this account profile."""
     safe = re.sub(r"[^\w\-]", "_", account_name.strip())
-    lockfile = Path(f"/tmp/happyjollibee_runner_{safe}.lock")
     local_lock = DATA / f"runner_{safe}.lock"
-    import os
-    for path in (lockfile, local_lock):
+    for path in dict.fromkeys((runner_lock_path(account_name), local_lock)):
         if path.exists():
             try:
                 fp = open(path, "r+")

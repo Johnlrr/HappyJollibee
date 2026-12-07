@@ -1,15 +1,10 @@
 [Unit]
-Description=HappyJollibee Service
+Description=HappyJollibee Schedule Queue
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-TimeoutStartSec=2h
 WorkingDirectory=%h/Downloads/HappyJollibee
-ExecStart=%h/Downloads/HappyJollibee/scripts/linux/run_xvfb.sh "Account 2" 15 10 300
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=default.target
+ExecStart=%h/Downloads/HappyJollibee/scripts/linux/run_xvfb.sh --scheduler
+TimeoutStartSec=infinity

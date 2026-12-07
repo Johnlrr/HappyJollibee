@@ -10,6 +10,10 @@ if [ ! -f "$PYTHON_BIN" ]; then
     PYTHON_BIN="python3"
 fi
 
+if [ "$1" = "--scheduler" ]; then
+    exec "$PYTHON_BIN" "$DIR/schedule_runner.py"
+fi
+
 if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
     exec "$PYTHON_BIN" "$DIR/cli_runner.py" --help
 fi
